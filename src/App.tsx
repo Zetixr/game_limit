@@ -1,5 +1,5 @@
 import "./App.css";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 interface GameEntry {
@@ -22,13 +22,19 @@ function formatTime(totalSeconds: number): string {
   return [h, m, s].map((v) => String(v).padStart(2, "0")).join(":");
 }
 
+function normalizeMinutesInput(raw: string): string {
+  const digitsOnly = raw.replace(/\D+/g, "");
+  if (digitsOnly === "") return "";
+  return String(Number(digitsOnly));
+}
+
 export default function App() {
   const [status, setStatus] = useState<StatusResponse | null>(null);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   // Первичная настройка
-  const [initLimit, setInitLimit] = useState(60);
+  const [limitInput, setLimitInput] = useState("60");
   const [initPassword, setInitPassword] = useState("");
 
   // Добавление игры
@@ -36,14 +42,24 @@ export default function App() {
 
   // Смена лимита по паролю
   const [adminPassword, setAdminPassword] = useState("");
-  const [newLimit, setNewLimit] = useState(60);
+  const [newLimitInput, setNewLimitInput] = useState("60");
+
+  const isEditingNewLimitRef = useRef(false);
+  const hasSyncedNewLimitRef = useRef(false);
 
   async function refreshStatus() {
     try {
       const res = await invoke<StatusResponse>("get_status");
       setStatus(res);
-      if (res.initialized) {
-        setNewLimit(res.daily_limit_minutes);
+      // Подставляем сохранённый лимит только один раз,
+      // чтобы опрос не затирал то, что вводит пользователь
+      if (
+        res.initialized &&
+        !hasSyncedNewLimitRef.current &&
+        !isEditingNewLimitRef.current
+      ) {
+        setNewLimitInput(String(res.daily_limit_minutes));
+        hasSyncedNewLimitRef.current = true;
       }
     } catch (e) {
       setError(String(e));
@@ -60,13 +76,17 @@ export default function App() {
     e.preventDefault();
     setError("");
     setMessage("");
+
+    const parsedLimit = Math.max(1, Number(limitInput) || 60);
+
     try {
       await invoke("init_app", {
-        dailyLimitMinutes: Number(initLimit),
+        dailyLimitMinutes: parsedLimit,
         adminPassword: initPassword,
       });
       setInitPassword("");
       setMessage("Приложение настроено.");
+      hasSyncedNewLimitRef.current = false;
       await refreshStatus();
     } catch (e) {
       setError(String(e));
@@ -86,18 +106,22 @@ export default function App() {
       setError(String(e));
     }
   }
-  const [limitInput, setLimitInput] = useState("60");
+
   async function handleSetLimit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setMessage("");
+
+    const parsedLimit = Math.max(1, Number(newLimitInput) || 1);
+
     try {
       await invoke("set_daily_limit", {
         adminPassword,
-        newLimitMinutes: Number(newLimit),
+        newLimitMinutes: parsedLimit,
       });
       setAdminPassword("");
       setMessage("Дневной лимит обновлён.");
+      hasSyncedNewLimitRef.current = false;
       await refreshStatus();
     } catch (e) {
       setError(String(e));
@@ -143,21 +167,17 @@ export default function App() {
           <label className="block space-y-1 text-sm">
             <span className="text-neutral-400">Лимит в день (минут)</span>
             <input
-  type="text"
-  inputMode="numeric"
-  value={limitInput}
-  onChange={(e) => {
-    const digitsOnly = e.target.value.replace(/\D+/g, "");
-    const normalized = digitsOnly === "" ? "" : String(Number(digitsOnly));
-    setLimitInput(normalized);
-  }}
-  onBlur={() => {
-    if (!limitInput || Number(limitInput) < 1) {
-      setLimitInput("60");
-    }
-  }}
-  className="w-full px-3 py-2 rounded bg-neutral-950 border border-neutral-800 text-neutral-100"
-/>
+              type="text"
+              inputMode="numeric"
+              value={limitInput}
+              onChange={(e) => setLimitInput(normalizeMinutesInput(e.target.value))}
+              onBlur={() => {
+                if (!limitInput || Number(limitInput) < 1) {
+                  setLimitInput("60");
+                }
+              }}
+              className="w-full px-3 py-2 rounded bg-neutral-950 border border-neutral-800 text-neutral-100"
+            />
           </label>
           <label className="block space-y-1 text-sm">
             <span className="text-neutral-400">Пароль Admin</span>
@@ -236,11 +256,22 @@ export default function App() {
               <label className="block space-y-1 text-sm">
                 <span className="text-neutral-400">Новый лимит (минут)</span>
                 <input
-                  type="number"
-                  min={1}
-                  value={newLimit}
-                  onChange={(e) => setNewLimit(Number(e.target.value))}
-                  className="w-full px-3 py-2 rounded bg-neutral-950 border border-neutral-700"
+                  type="text"
+                  inputMode="numeric"
+                  value={newLimitInput}
+                  onFocus={() => {
+                    isEditingNewLimitRef.current = true;
+                  }}
+                  onChange={(e) =>
+                    setNewLimitInput(normalizeMinutesInput(e.target.value))
+                  }
+                  onBlur={() => {
+                    isEditingNewLimitRef.current = false;
+                    if (!newLimitInput || Number(newLimitInput) < 1) {
+                      setNewLimitInput("1");
+                    }
+                  }}
+                  className="w-full px-3 py-2 rounded bg-neutral-950 border border-neutral-700 text-neutral-100"
                 />
               </label>
               <label className="block space-y-1 text-sm">
